@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import {
   ArrowLeft,
   Bookmark,
@@ -33,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { generateLessonWithAI } from "@/lib/lesson-generator.functions";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -93,6 +95,7 @@ type Lesson = {
   studentId: string;
   studentName: string;
   createdAt: string;
+  source?: "ai" | "demo";
   reading: string;
   translation: string;
   vocabulary: VocabularyItem[];
@@ -290,6 +293,7 @@ function createLesson(
     studentId,
     studentName,
     createdAt,
+    source: "demo",
     ...content,
   };
 }
@@ -976,17 +980,52 @@ function GeneratorPage({
 }) {
   const [topic, setTopic] = useState("زيارة إلى المقهى");
   const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const generateLessonFn = useServerFn(generateLessonWithAI);
   const selectedStudent = students.find((student) => student.id === selectedStudentId) ?? students[0];
   const isSaved = savedLessons.some((saved) => saved.id === lesson.id);
   const answeredCount = Object.keys(answers).length;
   const correctCount = lesson.questions.reduce((count, question, index) => count + (answers[index] === question.answerIndex ? 1 : 0), 0);
 
-  const generateLesson = (event: FormEvent<HTMLFormElement>) => {
+  const generateLesson = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedTopic = topic.trim();
-    if (!trimmedTopic || !selectedStudent) return;
-    onLessonChange(createLesson(trimmedTopic, selectedStudent.name, selectedStudent.id, `lesson-${Date.now()}`));
-    setAnswers({});
+    if (!trimmedTopic || !selectedStudent || isGenerating) return;
+
+    setIsGenerating(true);
+    setGenerationError(null);
+    try {
+      const result = await generateLessonFn({
+        data: {
+          topic: trimmedTopic,
+          studentName: selectedStudent.name,
+          studentLevel: selectedStudent.level,
+          curriculum: selectedStudent.curriculum,
+          weakness: selectedStudent.weakness,
+        },
+      });
+
+      if (!result.success) {
+        setGenerationError(result.message);
+        return;
+      }
+
+      onLessonChange({
+        id: `lesson-${Date.now()}`,
+        topic: trimmedTopic,
+        studentId: selectedStudent.id,
+        studentName: selectedStudent.name,
+        createdAt: "اليوم",
+        source: "ai",
+        ...result.lesson,
+      });
+      setAnswers({});
+    } catch {
+      setGenerationError("تعذر الاتصال بخدمة توليد الدروس. أعد المحاولة بعد قليل.");
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   return (
@@ -998,7 +1037,7 @@ function GeneratorPage({
       </div>
 
       <Card className="rounded-lg border-border/70 p-5 shadow-none sm:p-6">
-        <form onSubmit={generateLesson} className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr_auto] lg:items-end">
+        <form onSubmit={generateLesson} aria-busy={isGenerating} className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr_auto] lg:items-end">
           <label className="relative block space-y-2 text-sm font-semibold">
             اسم الطالب
             <select
@@ -1016,16 +1055,28 @@ function GeneratorPage({
             موضوع الدرس
             <Input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="مثال: في المطار، الطعام، التعارف..." className="h-11 rounded-lg bg-background text-sm font-normal" />
           </label>
-          <Button type="submit" size="lg" disabled={!selectedStudent || !topic.trim()} className="h-11 px-5">
+          <Button type="submit" size="lg" disabled={!selectedStudent || !topic.trim() || isGenerating} className="h-11 px-5">
             <Sparkles aria-hidden="true" />
-            توليد الدرس الذكي
+            {isGenerating ? "جارٍ توليد الدرس..." : "توليد الدرس الذكي"}
           </Button>
         </form>
+        {isGenerating && (
+          <p role="status" className="mt-3 text-sm text-muted-foreground" aria-live="polite">
+            يُعِدّ الذكاء الاصطناعي درساً مناسباً لمستوى الطالب ومنهجه.
+          </p>
+        )}
+        {generationError && (
+          <p role="alert" className="mt-3 text-sm font-medium text-destructive">
+            {generationError}
+          </p>
+        )}
       </Card>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
         <div>
-          <p className="text-xs font-medium text-muted-foreground">درس تجريبي · {lesson.studentName}</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            {lesson.source === "ai" ? "مُولّد بالذكاء الاصطناعي" : "درس تجريبي"} · {lesson.studentName}
+          </p>
           <h2 className="mt-1 text-xl font-bold">{lesson.title}</h2>
         </div>
         <div className="flex flex-wrap gap-2">

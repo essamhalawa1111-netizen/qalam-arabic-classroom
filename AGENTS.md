@@ -30,4 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project architecture
-- Keep the mock teaching dashboard and its browser-only demo workflows in the index route until persistent storage or live AI is requested, because this version is for reviewing the frontend before backend integration.
+- Keep dashboard presentation and demo workflows in the index route; run live AI generation through a server function and the Lovable AI Gateway so credentials never reach the browser.
